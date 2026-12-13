@@ -1,0 +1,82 @@
+name: Build BASHAR Downloader APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.3'
+          channel: stable
+
+      - name: Generate Android project
+        run: flutter create --platforms=android --org com.bashar --project-name bashar_downloader .
+
+      - name: Install native Android activity
+        run: |
+          mkdir -p android/app/src/main/kotlin/com/bashar/bashar_downloader
+          cp android_custom/MainActivity.kt android/app/src/main/kotlin/com/bashar/bashar_downloader/MainActivity.kt
+
+      - name: Configure Android manifest
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          p = "android/app/src/main/AndroidManifest.xml"
+          ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
+          tree = ET.parse(p)
+          root = tree.getroot()
+          a = "{http://schemas.android.com/apk/res/android}"
+          existing = {x.get(a+"name") for x in root.findall("uses-permission")}
+          if "android.permission.INTERNET" not in existing:
+              ET.SubElement(root, "uses-permission", {a+"name": "android.permission.INTERNET"})
+          app = root.find("application")
+          app.set(a+"label", "BASHAR Downloader")
+          activity = next(x for x in app.findall("activity") if x.get(a+"name") == ".MainActivity")
+          f = ET.SubElement(activity, "intent-filter")
+          ET.SubElement(f, "action", {a+"name": "android.intent.action.SEND"})
+          ET.SubElement(f, "category", {a+"name": "android.intent.category.DEFAULT"})
+          ET.SubElement(f, "data", {a+"mimeType": "text/plain"})
+          f_video = ET.SubElement(activity, "intent-filter")
+          ET.SubElement(f_video, "action", {a+"name": "android.intent.action.SEND"})
+          ET.SubElement(f_video, "category", {a+"name": "android.intent.category.DEFAULT"})
+          ET.SubElement(f_video, "data", {a+"mimeType": "video/*"})
+          f_view = ET.SubElement(activity, "intent-filter")
+          ET.SubElement(f_view, "action", {a+"name": "android.intent.action.VIEW"})
+          ET.SubElement(f_view, "category", {a+"name": "android.intent.category.DEFAULT"})
+          ET.SubElement(f_view, "category", {a+"name": "android.intent.category.BROWSABLE"})
+          ET.SubElement(f_view, "data", {a+"scheme": "https"})
+          ET.SubElement(f_view, "data", {a+"scheme": "http"})
+          tree.write(p, encoding="utf-8", xml_declaration=True)
+          PY
+
+      - name: Remove generated template tests
+        run: rm -rf test
+
+      - name: Build release APK
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: BASHAR-Downloader-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
